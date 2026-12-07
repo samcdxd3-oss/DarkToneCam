@@ -34,7 +34,12 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var vista: GLSurfaceView
     private lateinit var render: Renderer
-    private lateinit var tira: LinearLayout
+    private lateinit var panel: View
+    private lateinit var rejilla: GridLayout
+    private lateinit var filaCategorias: LinearLayout
+    private lateinit var btnFiltros: TextView
+    private var catActual = 0
+    private val chipsPreset = ArrayList<TextView>()
     private lateinit var barraVivo: View
     private lateinit var barraFoto: View
 
@@ -79,6 +84,7 @@ class MainActivity : AppCompatActivity() {
         }
         raiz.addView(barraSuperior())
         raiz.addView(zonaInferior())
+        raiz.addView(construyePanel())
         setContentView(raiz)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
@@ -162,17 +168,17 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dp(26))
         }
 
-        tira = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(12), 0, dp(12), dp(10))
-        }
-        Presets.lista.forEachIndexed { i, p -> tira.addView(chip(p, i)) }
-        val scroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(tira)
+        btnFiltros = TextView(this).apply {
+            text = render.preset.nombre
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#111111"))
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(30).toFloat(); setColor(ACC)
+            }
+            setOnClickListener { abrePanel() }
         }
 
-        // fila de la camara: galeria | obturador
         val obturador = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -181,15 +187,17 @@ class MainActivity : AppCompatActivity() {
             }
             setOnClickListener { dispara() }
         }
+
         barraVivo = FrameLayout(this).apply {
             addView(obturador, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
             addView(etiquetaBoton("Galería") { abrirGaleria.launch("image/*") },
-                FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.START).also {
-                    it.marginStart = dp(24)
-                })
+                FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.START)
+                    .also { it.marginStart = dp(18) })
+            addView(btnFiltros,
+                FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END)
+                    .also { it.marginEnd = dp(18) })
         }
 
-        // fila de revision: descartar | guardar
         barraFoto = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -198,13 +206,137 @@ class MainActivity : AppCompatActivity() {
             addView(botonPrincipal("Guardar") { guardaFoto() })
         }
 
-        col.addView(scroll)
         col.addView(barraVivo, LinearLayout.LayoutParams(-1, -2))
         col.addView(barraFoto, LinearLayout.LayoutParams(-1, -2))
 
         return FrameLayout(this).apply {
             addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         }
+    }
+
+    // ---------------- panel de filtros ----------------
+
+    private fun construyePanel(): View {
+        val caja = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#F2101010"))
+            setPadding(dp(14), dp(12), dp(14), dp(20))
+        }
+
+        val cabecera = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        cabecera.addView(TextView(this).apply {
+            text = "Elegir filtro"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        cabecera.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 17f
+            setTextColor(Color.parseColor("#999999"))
+            setPadding(dp(14), dp(6), dp(6), dp(6))
+            setOnClickListener { cierraPanel() }
+        })
+        caja.addView(cabecera)
+
+        filaCategorias = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        caja.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(filaCategorias)
+        })
+
+        rejilla = GridLayout(this).apply { columnCount = 3 }
+        caja.addView(ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(rejilla)
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        Presets.categorias.forEachIndexed { i, c ->
+            filaCategorias.addView(TextView(this).apply {
+                text = c.nombre
+                textSize = 11f
+                setPadding(dp(13), dp(8), dp(13), dp(8))
+                tag = "cat$i"
+                setOnClickListener { catActual = i; pintaCategorias(); llenaRejilla() }
+                val lp = LinearLayout.LayoutParams(-2, -2); lp.marginEnd = dp(6)
+                layoutParams = lp
+            })
+        }
+        pintaCategorias(); llenaRejilla()
+
+        caja.visibility = View.GONE
+        panel = caja
+        return FrameLayout(this).apply {
+            addView(caja, FrameLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.46f).toInt(), Gravity.BOTTOM))
+        }
+    }
+
+    private fun pintaCategorias() {
+        for (i in 0 until filaCategorias.childCount) {
+            val v = filaCategorias.getChildAt(i) as TextView
+            val on = (i == catActual)
+            v.setTextColor(if (on) Color.parseColor("#111111") else Color.parseColor("#BBBBBB"))
+            v.background = GradientDrawable().apply {
+                cornerRadius = dp(30).toFloat()
+                setColor(if (on) ACC else Color.parseColor("#1AFFFFFF"))
+            }
+        }
+    }
+
+    private fun llenaRejilla() {
+        rejilla.removeAllViews()
+        chipsPreset.clear()
+        Presets.categorias[catActual].presets.forEach { preset ->
+            val chip = TextView(this).apply {
+                text = preset.nombre
+                textSize = 11.5f
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(13), dp(6), dp(13))
+                setOnClickListener { eligePreset(preset) }
+            }
+            chipsPreset.add(chip)
+            val lp = GridLayout.LayoutParams()
+            lp.width = 0
+            lp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+            lp.setMargins(dp(4), dp(4), dp(4), dp(4))
+            rejilla.addView(chip, lp)
+        }
+        pintaRejilla()
+    }
+
+    private fun pintaRejilla() {
+        val actual = render.preset.nombre
+        chipsPreset.forEach { v ->
+            val on = v.text == actual
+            v.setTextColor(if (on) Color.parseColor("#111111") else Color.parseColor("#E6E6E6"))
+            v.background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(if (on) ACC else Color.parseColor("#1FFFFFFF"))
+            }
+        }
+    }
+
+    private fun eligePreset(p: Preset) {
+        render.preset = p
+        btnFiltros.text = p.nombre
+        pintaRejilla()
+    }
+
+    private fun abrePanel() {
+        panel.visibility = View.VISIBLE
+        panel.alpha = 0f
+        panel.animate().alpha(1f).setDuration(160).start()
+    }
+
+    private fun cierraPanel() {
+        panel.animate().alpha(0f).setDuration(140)
+            .withEndAction { panel.visibility = View.GONE }.start()
     }
 
     private fun redondo(texto: String, alPulsar: () -> Unit): TextView = TextView(this).apply {
@@ -248,41 +380,6 @@ class MainActivity : AppCompatActivity() {
         lp.marginStart = dp(12)
         layoutParams = lp
         setOnClickListener { alPulsar() }
-    }
-
-    private fun chip(p: Preset, i: Int): View {
-        if (p.grupo) return TextView(this).apply {
-            text = p.nombre
-            setTextColor(Color.parseColor("#6A6A6A"))
-            textSize = 10f
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(6), 0)
-        }
-        return TextView(this).apply {
-            text = p.nombre
-            textSize = 12f
-            setPadding(dp(15), dp(9), dp(15), dp(9))
-            tag = i
-            pintaChip(this, i == 1)
-            setOnClickListener {
-                render.preset = p
-                for (k in 0 until tira.childCount) {
-                    val v = tira.getChildAt(k)
-                    if (v.tag is Int) pintaChip(v as TextView, v === this)
-                }
-            }
-        }
-    }
-
-    private fun pintaChip(v: TextView, activo: Boolean) {
-        v.setTextColor(if (activo) Color.parseColor("#111111") else Color.parseColor("#E6E6E6"))
-        v.background = GradientDrawable().apply {
-            cornerRadius = dp(30).toFloat()
-            setColor(if (activo) ACC else Color.parseColor("#22FFFFFF"))
-        }
-        val lp = LinearLayout.LayoutParams(-2, -2)
-        lp.marginEnd = dp(8)
-        v.layoutParams = lp
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()

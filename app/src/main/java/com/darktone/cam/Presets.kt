@@ -32,6 +32,25 @@ data class Preset(
 )
 
 object Presets {
+
+    class Categoria(val nombre: String, val presets: List<Preset>)
+
+    /** Las categorias salen de los propios separadores de la lista. */
+    val categorias: List<Categoria> by lazy {
+        val fuera = ArrayList<Categoria>()
+        var titulo = "ESENCIALES"
+        var actual = ArrayList<Preset>()
+        for (p in lista) {
+            if (p.grupo) {
+                if (actual.isNotEmpty()) fuera.add(Categoria(titulo, actual))
+                titulo = p.nombre.replace("─", "").trim()
+                actual = ArrayList()
+            } else actual.add(p)
+        }
+        if (actual.isNotEmpty()) fuera.add(Categoria(titulo, actual))
+        fuera
+    }
+
     val lista: List<Preset> = listOf(
     Preset("Original", sharp = 0.25f),
     Preset("iPhone Natural", exposure = 0.04f, contrast = 0.07f, highlights = -0.12f, shadows = 0.06f, whites = 0.05f, temp = 0.02f, vib = 0.1f, sharp = 0.55f, clarity = 0.18f, denoise = 0.25f, hdr = 0.38f, roll = 0.22f, gamut = 0.2f),
@@ -48,6 +67,27 @@ object Presets {
     Preset("Nítido 4K", exposure = -0.12f, contrast = 0.16f, highlights = -0.18f, shadows = -0.08f, whites = 0.06f, blacks = -0.08f, sat = -0.04f, vib = 0.14f, vignette = 0.12f, sharp = 1.05f, clarity = 0.34f, denoise = 0.2f, hdr = 0.22f, roll = 0.32f, gamut = 0.14f),
     Preset("Clean Dark", exposure = -0.38f, contrast = 0.12f, highlights = -0.22f, shadows = -0.16f, blacks = -0.1f, temp = -0.04f, sat = -0.06f, vib = 0.08f, vignette = 0.18f, grain = 0.02f, sharp = 0.62f, clarity = 0.18f, denoise = 0.3f),
     Preset("Night Out", exposure = -0.55f, contrast = 0.3f, highlights = -0.45f, shadows = -0.28f, blacks = -0.2f, temp = -0.08f, sat = -0.05f, vib = 0.22f, fade = 0.04f, vignette = 0.4f, grain = 0.075f, sharp = 0.5f, clarity = 0.14f, denoise = 0.6f, hdr = 0.25f, roll = 0.38f, shR = -0.03f, shG = -0.006f, shB = 0.034f),
+    Preset("── ORGÁNICO ──", grupo = true),
+    Preset("Orgánico", exposure = -0.10f, contrast = 0.18f, highlights = -0.05f, shadows = -0.14f,
+        whites = 0.04f, blacks = -0.14f, temp = 0.07f, sat = -0.30f, vib = 0.20f,
+        vignette = 0.08f, grain = 0.025f, roll = 0.15f, hdr = 0.26f, clarity = 0.14f,
+        denoise = 0.25f, gamut = 0.09f, sharp = 0.55f,
+        shR = 0.006f, shG = 0.001f, shB = -0.006f, hlR = 0.065f, hlG = -0.006f, hlB = -0.058f),
+    Preset("Luz Cálida", exposure = -0.04f, contrast = 0.16f, highlights = 0.0f, shadows = -0.12f,
+        whites = 0.08f, blacks = -0.16f, temp = 0.10f, sat = -0.24f, vib = 0.22f,
+        vignette = 0.06f, grain = 0.02f, roll = 0.12f, hdr = 0.24f, clarity = 0.12f,
+        denoise = 0.22f, gamut = 0.12f, sharp = 0.52f, bloom = 0.18f,
+        shR = 0.004f, shB = -0.004f, hlR = 0.072f, hlG = -0.004f, hlB = -0.064f),
+    Preset("Terracota", exposure = -0.12f, contrast = 0.14f, highlights = -0.10f, shadows = -0.10f,
+        blacks = -0.12f, temp = 0.12f, tint = 0.02f, sat = -0.14f, vib = 0.20f,
+        vignette = 0.10f, grain = 0.03f, roll = 0.25f, hdr = 0.22f, clarity = 0.16f,
+        denoise = 0.26f, gamut = 0.18f, sharp = 0.55f,
+        shR = 0.012f, shG = -0.002f, shB = -0.010f, hlR = 0.058f, hlG = -0.004f, hlB = -0.054f),
+    Preset("Sombra Suave", exposure = -0.08f, contrast = 0.20f, highlights = -0.04f, shadows = -0.16f,
+        whites = 0.05f, blacks = -0.18f, temp = 0.04f, sat = -0.32f, vib = 0.16f,
+        vignette = 0.06f, grain = 0.02f, roll = 0.14f, hdr = 0.30f, clarity = 0.18f,
+        denoise = 0.28f, gamut = 0.08f, sharp = 0.58f,
+        shR = 0.004f, shB = -0.004f, hlR = 0.040f, hlG = -0.003f, hlB = -0.036f),
     Preset("── ESTILOS iPHONE 17 ──", grupo = true),
     Preset("Vibrant", contrast = 0.14f, highlights = -0.14f, whites = 0.05f, vib = 0.25f, sharp = 0.6f, clarity = 0.2f, denoise = 0.22f, hdr = 0.35f, roll = 0.2f, gamut = 0.45f),
     Preset("Luminous", exposure = 0.15f, contrast = 0.04f, highlights = -0.1f, shadows = 0.15f, temp = 0.03f, tint = -0.05f, vib = 0.14f, fade = 0.06f, sharp = 0.5f, clarity = 0.12f, denoise = 0.25f, hdr = 0.34f, roll = 0.2f, gamut = 0.22f, shR = 0.01f, shG = -0.006f, shB = 0.006f, hlR = 0.02f, hlG = -0.004f, hlB = 0.012f),
