@@ -92,6 +92,9 @@ class Lienzo {
         GLES20.glViewport(0, 0, w, h)
     }
 
+    /** Tras perder el contexto grafico los identificadores ya no valen: se olvidan sin borrar. */
+    fun olvida() { fb = 0; tex = 0; w = 0; h = 0 }
+
     fun libera() {
         if (fb != 0) { GLES20.glDeleteFramebuffers(1, intArrayOf(fb), 0); fb = 0 }
         if (tex != 0) { GLES20.glDeleteTextures(1, intArrayOf(tex), 0); tex = 0 }

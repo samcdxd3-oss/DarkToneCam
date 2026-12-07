@@ -46,6 +46,9 @@ class MainActivity : AppCompatActivity() {
     private var captura: ImageCapture? = null
     private var camara: Camera? = null
     private var lenteFrontal = false
+    private var desdeGaleria = false
+    private var btnDescartar: TextView? = null
+    private var btnGuardar: TextView? = null
     private var linterna = false
     private var rotacionFoto = Surface.ROTATION_0
     private var btnLinterna: TextView? = null
@@ -69,10 +72,14 @@ class MainActivity : AppCompatActivity() {
         render = Renderer { st -> runOnUiThread { superficie = st; arrancaCamara() } }
         render.giroExtra = ajustes.getInt("giro", 0)
         render.espejo = ajustes.getBoolean("espejo", false)
+        ajustes.getString("preset", null)?.let { guardado ->
+            Presets.lista.firstOrNull { it.nombre == guardado && !it.grupo }?.let { render.preset = it }
+        }
         vista = GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
             setRenderer(render)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            preserveEGLContextOnPause = true
         }
 
         val raiz = FrameLayout(this)
@@ -193,19 +200,25 @@ class MainActivity : AppCompatActivity() {
             addView(etiquetaBoton("Galería") { abrirGaleria.launch("image/*") },
                 FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.START)
                     .also { it.marginStart = dp(18) })
-            addView(btnFiltros,
-                FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END)
-                    .also { it.marginEnd = dp(18) })
         }
 
+        btnDescartar = etiquetaBoton("Descartar") { vuelveAVivo() }
+        btnGuardar = botonPrincipal("Guardar") { guardaFoto() }
         barraFoto = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             visibility = View.GONE
-            addView(etiquetaBoton("Descartar") { vuelveAVivo() })
-            addView(botonPrincipal("Guardar") { guardaFoto() })
+            addView(btnDescartar)
+            addView(btnGuardar)
         }
 
+        val filaFiltro = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(12))
+            addView(btnFiltros)
+        }
+        col.addView(filaFiltro, LinearLayout.LayoutParams(-1, -2))
         col.addView(barraVivo, LinearLayout.LayoutParams(-1, -2))
         col.addView(barraFoto, LinearLayout.LayoutParams(-1, -2))
 
@@ -268,6 +281,8 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = lp
             })
         }
+        val i = Presets.categorias.indexOfFirst { c -> c.presets.any { it.nombre == render.preset.nombre } }
+        if (i >= 0) catActual = i
         pintaCategorias(); llenaRejilla()
 
         caja.visibility = View.GONE
@@ -325,6 +340,7 @@ class MainActivity : AppCompatActivity() {
     private fun eligePreset(p: Preset) {
         render.preset = p
         btnFiltros.text = p.nombre
+        ajustes.edit().putString("preset", p.nombre).apply()
         pintaRejilla()
     }
 
@@ -355,7 +371,7 @@ class MainActivity : AppCompatActivity() {
         setOnClickListener { alPulsar() }
     }
 
-    private fun etiquetaBoton(texto: String, alPulsar: () -> Unit) = TextView(this).apply {
+    private fun etiquetaBoton(texto: String, alPulsar: () -> Unit): TextView = TextView(this).apply {
         text = texto
         textSize = 13f
         setTextColor(Color.parseColor("#CCCCCC"))
@@ -367,7 +383,7 @@ class MainActivity : AppCompatActivity() {
         setOnClickListener { alPulsar() }
     }
 
-    private fun botonPrincipal(texto: String, alPulsar: () -> Unit) = TextView(this).apply {
+    private fun botonPrincipal(texto: String, alPulsar: () -> Unit): TextView = TextView(this).apply {
         text = texto
         textSize = 14f
         setTextColor(Color.parseColor("#111111"))
@@ -491,13 +507,16 @@ class MainActivity : AppCompatActivity() {
             val bmp = contentResolver.openInputStream(uri).use {
                 BitmapFactory.decodeStream(it)
             } ?: return aviso("No pude abrir esa imagen.")
-            entraEnRevision(bmp)
+            entraEnRevision(bmp, deGaleria = true)
         } catch (e: Exception) {
             Log.e("DarkTone", "galeria", e); aviso("No pude abrir esa imagen.")
         }
     }
 
-    private fun entraEnRevision(completa: Bitmap) {
+    private fun entraEnRevision(completa: Bitmap, deGaleria: Boolean = false) {
+        desdeGaleria = deGaleria
+        btnGuardar?.text = if (deGaleria) "Guardar copia" else "Guardar"
+        btnDescartar?.text = if (deGaleria) "Cerrar" else "Descartar"
         val maxLado = 1400
         val esc = minOf(1f, maxLado.toFloat() / maxOf(completa.width, completa.height))
         val previa = if (esc < 1f)

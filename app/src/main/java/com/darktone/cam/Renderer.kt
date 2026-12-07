@@ -22,7 +22,8 @@ class Renderer(
         private const val BLUR_SIGMA = 0.013f
     }
 
-    @Volatile var preset: Preset = Presets.lista.first { !it.grupo }
+    @Volatile var preset: Preset =
+        Presets.lista.firstOrNull { it.nombre == "Orgánico" } ?: Presets.lista.first { !it.grupo }
     @Volatile var modo = MODO_VIVO; private set
 
     /** Giro del sensor mas el ajuste manual del usuario. */
@@ -97,6 +98,11 @@ class Renderer(
         alTenerSuperficie(st)
 
         texFoto = Gl.nuevaTextura()
+
+        /* Al volver a la app el contexto puede haberse recreado: los lienzos y la
+           textura de la foto son de antes y hay que rehacerlos, o la pantalla sale negra. */
+        fuente.olvida(); blurA.olvida(); blurB.olvida(); salida.olvida()
+        if (fotoVista != null) subirFoto = true
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
