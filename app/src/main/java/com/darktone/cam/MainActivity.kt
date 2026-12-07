@@ -22,6 +22,7 @@ import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.appcompat.widget.PopupMenu
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.*
@@ -34,10 +35,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var vista: GLSurfaceView
     private lateinit var render: Renderer
-    private lateinit var panel: View
-    private lateinit var rejilla: GridLayout
-    private lateinit var filaCategorias: LinearLayout
-    private lateinit var btnFiltros: TextView
+    private lateinit var btnCategoria: TextView
+    private lateinit var tiraPresets: LinearLayout
     private var catActual = 0
     private val chipsPreset = ArrayList<TextView>()
     private lateinit var barraVivo: View
@@ -91,7 +90,6 @@ class MainActivity : AppCompatActivity() {
         }
         raiz.addView(barraSuperior())
         raiz.addView(zonaInferior())
-        raiz.addView(construyePanel())
         setContentView(raiz)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
@@ -175,17 +173,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dp(26))
         }
 
-        btnFiltros = TextView(this).apply {
-            text = render.preset.nombre
-            textSize = 12.5f
-            setTextColor(Color.parseColor("#111111"))
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(30).toFloat(); setColor(ACC)
-            }
-            setOnClickListener { abrePanel() }
-        }
-
         val obturador = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -212,13 +199,7 @@ class MainActivity : AppCompatActivity() {
             addView(btnGuardar)
         }
 
-        val filaFiltro = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(12))
-            addView(btnFiltros)
-        }
-        col.addView(filaFiltro, LinearLayout.LayoutParams(-1, -2))
+        col.addView(filaFiltros(), LinearLayout.LayoutParams(-1, -2))
         col.addView(barraVivo, LinearLayout.LayoutParams(-1, -2))
         col.addView(barraFoto, LinearLayout.LayoutParams(-1, -2))
 
@@ -227,132 +208,91 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------------- panel de filtros ----------------
+    // ---------------- fila de filtros ----------------
 
-    private fun construyePanel(): View {
-        val caja = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#F2101010"))
-            setPadding(dp(14), dp(12), dp(14), dp(20))
+    /** Categoria fija a la izquierda, sus presets desplazandose a la derecha. */
+    private fun filaFiltros(): View {
+        btnCategoria = TextView(this).apply {
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#111111"))
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(30).toFloat(); setColor(ACC)
+            }
+            setOnClickListener { menuCategorias(this) }
         }
 
-        val cabecera = LinearLayout(this).apply {
+        tiraPresets = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), 0, dp(12), 0)
+        }
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tiraPresets)
+        }
+
+        val fila = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, 0, dp(12))
+            addView(btnCategoria)
+            addView(scroll, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        cabecera.addView(TextView(this).apply {
-            text = "Elegir filtro"
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        })
-        cabecera.addView(TextView(this).apply {
-            text = "✕"
-            textSize = 17f
-            setTextColor(Color.parseColor("#999999"))
-            setPadding(dp(14), dp(6), dp(6), dp(6))
-            setOnClickListener { cierraPanel() }
-        })
-        caja.addView(cabecera)
 
-        filaCategorias = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, dp(10))
-        }
-        caja.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(filaCategorias)
-        })
-
-        rejilla = GridLayout(this).apply { columnCount = 3 }
-        caja.addView(ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            addView(rejilla)
-        }, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        Presets.categorias.forEachIndexed { i, c ->
-            filaCategorias.addView(TextView(this).apply {
-                text = c.nombre
-                textSize = 11f
-                setPadding(dp(13), dp(8), dp(13), dp(8))
-                tag = "cat$i"
-                setOnClickListener { catActual = i; pintaCategorias(); llenaRejilla() }
-                val lp = LinearLayout.LayoutParams(-2, -2); lp.marginEnd = dp(6)
-                layoutParams = lp
-            })
-        }
         val i = Presets.categorias.indexOfFirst { c -> c.presets.any { it.nombre == render.preset.nombre } }
         if (i >= 0) catActual = i
-        pintaCategorias(); llenaRejilla()
-
-        caja.visibility = View.GONE
-        panel = caja
-        return FrameLayout(this).apply {
-            addView(caja, FrameLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.46f).toInt(), Gravity.BOTTOM))
-        }
+        llenaTira()
+        return fila
     }
 
-    private fun pintaCategorias() {
-        for (i in 0 until filaCategorias.childCount) {
-            val v = filaCategorias.getChildAt(i) as TextView
-            val on = (i == catActual)
-            v.setTextColor(if (on) Color.parseColor("#111111") else Color.parseColor("#BBBBBB"))
-            v.background = GradientDrawable().apply {
-                cornerRadius = dp(30).toFloat()
-                setColor(if (on) ACC else Color.parseColor("#1AFFFFFF"))
-            }
+    private fun menuCategorias(ancla: View) {
+        val menu = PopupMenu(this, ancla)
+        Presets.categorias.forEachIndexed { i, c -> menu.menu.add(0, i, i, c.nombre) }
+        menu.setOnMenuItemClickListener { item ->
+            catActual = item.itemId
+            llenaTira()
+            true
         }
+        menu.show()
     }
 
-    private fun llenaRejilla() {
-        rejilla.removeAllViews()
+    private fun llenaTira() {
+        val cat = Presets.categorias[catActual]
+        btnCategoria.text = cat.nombre
+        tiraPresets.removeAllViews()
         chipsPreset.clear()
-        Presets.categorias[catActual].presets.forEach { preset ->
+        cat.presets.forEach { preset ->
             val chip = TextView(this).apply {
                 text = preset.nombre
-                textSize = 11.5f
-                gravity = Gravity.CENTER
-                setPadding(dp(6), dp(13), dp(6), dp(13))
+                textSize = 12f
+                setPadding(dp(15), dp(9), dp(15), dp(9))
                 setOnClickListener { eligePreset(preset) }
+                val lp = LinearLayout.LayoutParams(-2, -2); lp.marginEnd = dp(8)
+                layoutParams = lp
             }
             chipsPreset.add(chip)
-            val lp = GridLayout.LayoutParams()
-            lp.width = 0
-            lp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-            lp.setMargins(dp(4), dp(4), dp(4), dp(4))
-            rejilla.addView(chip, lp)
+            tiraPresets.addView(chip)
         }
-        pintaRejilla()
+        pintaTira()
     }
 
-    private fun pintaRejilla() {
+    private fun pintaTira() {
         val actual = render.preset.nombre
         chipsPreset.forEach { v ->
             val on = v.text == actual
             v.setTextColor(if (on) Color.parseColor("#111111") else Color.parseColor("#E6E6E6"))
             v.background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(if (on) ACC else Color.parseColor("#1FFFFFFF"))
+                cornerRadius = dp(30).toFloat()
+                setColor(if (on) ACC else Color.parseColor("#22FFFFFF"))
             }
         }
     }
 
     private fun eligePreset(p: Preset) {
         render.preset = p
-        btnFiltros.text = p.nombre
         ajustes.edit().putString("preset", p.nombre).apply()
-        pintaRejilla()
-    }
-
-    private fun abrePanel() {
-        panel.visibility = View.VISIBLE
-        panel.alpha = 0f
-        panel.animate().alpha(1f).setDuration(160).start()
-    }
-
-    private fun cierraPanel() {
-        panel.animate().alpha(0f).setDuration(140)
-            .withEndAction { panel.visibility = View.GONE }.start()
+        pintaTira()
     }
 
     private fun redondo(texto: String, alPulsar: () -> Unit): TextView = TextView(this).apply {
