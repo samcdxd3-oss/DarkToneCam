@@ -20,7 +20,7 @@ uniform vec2 u_fit;
 void main(){
   vec2 p = a_pos * 0.5;              // punto centrado en la pantalla
   p = u_rot * p;                     // el sensor entrega la imagen tumbada
-  p = p * u_fit * 2.0 + 0.5;         // recorte centrado para llenar la vista
+  p = p * u_fit + 0.5;               // recorte centrado, ya dentro de 0..1
   v_uv = (u_st * vec4(p, 0.0, 1.0)).xy;
   gl_Position = vec4(a_pos, 0.0, 1.0);
 }
@@ -41,6 +41,19 @@ precision mediump float;
 varying vec2 v_uv;
 uniform sampler2D u_src;
 void main(){ gl_FragColor = texture2D(u_src, v_uv); }
+"""
+
+    /** Volcado a pantalla: respeta la proporcion de la foto y voltea en vertical. */
+    const val VS_BLIT = """
+attribute vec2 a_pos;
+varying vec2 v_uv;
+uniform vec2 u_escala;
+uniform float u_flip;
+void main(){
+  vec2 uv = a_pos * 0.5 + 0.5;
+  v_uv = vec2(uv.x, mix(uv.y, 1.0 - uv.y, u_flip));
+  gl_Position = vec4(a_pos * u_escala, 0.0, 1.0);
+}
 """
 
     /** Gaussiano separable de 9 muestras. Dos pasadas: horizontal y vertical. */

@@ -7,7 +7,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.SurfaceTexture
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Bundle
@@ -30,21 +32,26 @@ class MainActivity : AppCompatActivity() {
     private lateinit var vista: GLSurfaceView
     private lateinit var render: Renderer
     private lateinit var tira: LinearLayout
+    private lateinit var barraVivo: View
+    private lateinit var barraFoto: View
+
     private var captura: ImageCapture? = null
+    private var superficie: SurfaceTexture? = null
     private val ejecutor = Executors.newSingleThreadExecutor()
     private val ACC = Color.parseColor("#D9CDB8")
 
     private val pedirPermiso = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { concedido ->
-        if (concedido) arrancaCamara()
-        else aviso("Sin permiso de cámara no puedo mostrar nada.")
-    }
+    ) { ok -> if (ok) arrancaCamara() else aviso("Sin permiso de cámara no puedo mostrar nada.") }
+
+    private val abrirGaleria = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri -> uri?.let { cargaDeGaleria(it) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        render = Renderer { st -> runOnUiThread { conectaCamara(st) } }
+        render = Renderer { st -> runOnUiThread { superficie = st; arrancaCamara() } }
         vista = GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
             setRenderer(render)
@@ -54,7 +61,8 @@ class MainActivity : AppCompatActivity() {
         val raiz = FrameLayout(this)
         raiz.setBackgroundColor(Color.BLACK)
         raiz.addView(vista, FrameLayout.LayoutParams(-1, -1))
-        raiz.addView(construyeControles())
+        raiz.addView(barraSuperior())
+        raiz.addView(zonaInferior())
         setContentView(raiz)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
@@ -64,19 +72,42 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------- interfaz ----------------
 
-    private fun construyeControles(): View {
-        val abajo = LinearLayout(this).apply {
+    private fun barraSuperior(): View {
+        val fila = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(dp(12), dp(40), dp(12), 0)
+        }
+        fila.addView(redondo("⟳") {
+            render.giroExtra = (render.giroExtra + 90) % 360
+            aviso("Giro ${(render.giroExtra)}°")
+        })
+        fila.addView(redondo("⇋") {
+            render.espejo = !render.espejo
+            aviso(if (render.espejo) "Espejo activado" else "Espejo quitado")
+        })
+        return FrameLayout(this).apply {
+            addView(fila, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        }
+    }
+
+    private fun zonaInferior(): View {
+        val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(28))
+            setPadding(0, 0, 0, dp(26))
         }
 
-        tira = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(12), 0, dp(12), 0) }
+        tira = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), 0, dp(12), dp(10))
+        }
+        Presets.lista.forEachIndexed { i, p -> tira.addView(chip(p, i)) }
         val scroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(tira)
         }
-        Presets.lista.forEachIndexed { i, p -> tira.addView(chip(p, i)) }
 
+        // fila de la camara: galeria | obturador
         val obturador = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -85,15 +116,72 @@ class MainActivity : AppCompatActivity() {
             }
             setOnClickListener { dispara() }
         }
-        val fila = FrameLayout(this).apply { setPadding(0, dp(14), 0, 0) }
-        fila.addView(obturador, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
+        barraVivo = FrameLayout(this).apply {
+            addView(obturador, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
+            addView(etiquetaBoton("Galería") { abrirGaleria.launch("image/*") },
+                FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.START).also {
+                    it.marginStart = dp(24)
+                })
+        }
 
-        abajo.addView(scroll)
-        abajo.addView(fila)
+        // fila de revision: descartar | guardar
+        barraFoto = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            addView(etiquetaBoton("Descartar") { vuelveAVivo() })
+            addView(botonPrincipal("Guardar") { guardaFoto() })
+        }
+
+        col.addView(scroll)
+        col.addView(barraVivo, LinearLayout.LayoutParams(-1, -2))
+        col.addView(barraFoto, LinearLayout.LayoutParams(-1, -2))
 
         return FrameLayout(this).apply {
-            addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         }
+    }
+
+    private fun redondo(texto: String, alPulsar: () -> Unit) = TextView(this).apply {
+        text = texto
+        textSize = 16f
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#33000000"))
+        }
+        val lp = LinearLayout.LayoutParams(dp(42), dp(42))
+        lp.marginStart = dp(8)
+        layoutParams = lp
+        setOnClickListener { alPulsar() }
+    }
+
+    private fun etiquetaBoton(texto: String, alPulsar: () -> Unit) = TextView(this).apply {
+        text = texto
+        textSize = 13f
+        setTextColor(Color.parseColor("#CCCCCC"))
+        setPadding(dp(20), dp(12), dp(20), dp(12))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(30).toFloat()
+            setColor(Color.parseColor("#22FFFFFF"))
+        }
+        setOnClickListener { alPulsar() }
+    }
+
+    private fun botonPrincipal(texto: String, alPulsar: () -> Unit) = TextView(this).apply {
+        text = texto
+        textSize = 14f
+        setTextColor(Color.parseColor("#111111"))
+        setPadding(dp(28), dp(13), dp(28), dp(13))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(30).toFloat()
+            setColor(ACC)
+        }
+        val lp = LinearLayout.LayoutParams(-2, -2)
+        lp.marginStart = dp(12)
+        layoutParams = lp
+        setOnClickListener { alPulsar() }
     }
 
     private fun chip(p: Preset, i: Int): View {
@@ -132,44 +220,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    private fun aviso(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+    private fun aviso(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
 
     // ---------------- camara ----------------
 
-    private var superficie: android.graphics.SurfaceTexture? = null
-
-    private fun conectaCamara(st: android.graphics.SurfaceTexture) {
-        superficie = st
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-            == PackageManager.PERMISSION_GRANTED) arrancaCamara()
-    }
-
     private fun arrancaCamara() {
         val st = superficie ?: return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+            != PackageManager.PERMISSION_GRANTED) return
+
         val futuro = ProcessCameraProvider.getInstance(this)
         futuro.addListener({
             val proveedor = futuro.get()
-            val preview = Preview.Builder()
-                .setTargetRotation(Surface.ROTATION_0)
-                .build()
-
+            val preview = Preview.Builder().setTargetRotation(Surface.ROTATION_0).build()
             preview.setSurfaceProvider { peticion ->
                 val tam = peticion.resolution
                 render.tamanoCamara(tam.width, tam.height)
                 st.setDefaultBufferSize(tam.width, tam.height)
                 peticion.provideSurface(Surface(st), ejecutor) { }
             }
-
             captura = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                .build()
-
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build()
             try {
                 proveedor.unbindAll()
                 val camara = proveedor.bindToLifecycle(
-                    this, CameraSelector.DEFAULT_BACK_CAMERA, preview, captura
-                )
+                    this, CameraSelector.DEFAULT_BACK_CAMERA, preview, captura)
                 render.giroSensor(camara.cameraInfo.sensorRotationDegrees)
             } catch (e: Exception) {
                 Log.e("DarkTone", "no pude abrir la camara", e)
@@ -178,34 +253,27 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    // ---------------- disparo ----------------
+    // ---------------- disparo y revision ----------------
 
     private fun dispara() {
         val ic = captura ?: return
-        aviso("Procesando…")
         ic.takePicture(ejecutor, object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(imagen: ImageProxy) {
                 try {
                     val bytes = aBytes(imagen.planes[0].buffer)
                     val giro = imagen.imageInfo.rotationDegrees
                     imagen.close()
-                    var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                        ?: return
+                    var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
                     if (giro != 0) {
                         val m = Matrix(); m.postRotate(giro.toFloat())
                         bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
                     }
-                    vista.queueEvent {
-                        render.capturar(bmp) { resultado ->
-                            runOnUiThread { guarda(resultado) }
-                        }
-                    }
+                    runOnUiThread { entraEnRevision(bmp) }
                 } catch (e: Exception) {
                     Log.e("DarkTone", "fallo al capturar", e)
                     runOnUiThread { aviso("Fallo al capturar.") }
                 }
             }
-
             override fun onError(e: ImageCaptureException) {
                 Log.e("DarkTone", "error de captura", e)
                 runOnUiThread { aviso("Error de captura.") }
@@ -213,11 +281,48 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private fun cargaDeGaleria(uri: Uri) {
+        try {
+            val bmp = contentResolver.openInputStream(uri).use {
+                BitmapFactory.decodeStream(it)
+            } ?: return aviso("No pude abrir esa imagen.")
+            entraEnRevision(bmp)
+        } catch (e: Exception) {
+            Log.e("DarkTone", "galeria", e); aviso("No pude abrir esa imagen.")
+        }
+    }
+
+    private fun entraEnRevision(completa: Bitmap) {
+        val maxLado = 1400
+        val esc = minOf(1f, maxLado.toFloat() / maxOf(completa.width, completa.height))
+        val previa = if (esc < 1f)
+            Bitmap.createScaledBitmap(completa,
+                (completa.width * esc).toInt(), (completa.height * esc).toInt(), true)
+        else completa.copy(Bitmap.Config.ARGB_8888, false)
+
+        vista.queueEvent { render.mostrarFoto(previa, completa) }
+        barraVivo.visibility = View.GONE
+        barraFoto.visibility = View.VISIBLE
+    }
+
+    private fun vuelveAVivo() {
+        vista.queueEvent { render.volverAVivo() }
+        barraFoto.visibility = View.GONE
+        barraVivo.visibility = View.VISIBLE
+    }
+
+    private fun guardaFoto() {
+        aviso("Guardando…")
+        vista.queueEvent {
+            render.guardar { resultado -> runOnUiThread { escribe(resultado) } }
+        }
+    }
+
     private fun aBytes(b: ByteBuffer): ByteArray {
         b.rewind(); val a = ByteArray(b.remaining()); b.get(a); return a
     }
 
-    private fun guarda(bmp: Bitmap) {
+    private fun escribe(bmp: Bitmap) {
         val nombre = "darktone_${System.currentTimeMillis()}.jpg"
         val datos = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, nombre)
@@ -227,11 +332,12 @@ class MainActivity : AppCompatActivity() {
         }
         val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, datos)
         if (uri == null) { aviso("No pude guardar."); return }
-        contentResolver.openOutputStream(uri)?.use { salida ->
-            bmp.compress(Bitmap.CompressFormat.JPEG, 97, salida)
+        contentResolver.openOutputStream(uri)?.use { s ->
+            bmp.compress(Bitmap.CompressFormat.JPEG, 97, s)
         }
         bmp.recycle()
         aviso("Guardada en Pictures/DarkTone")
+        vuelveAVivo()
     }
 
     override fun onResume() { super.onResume(); vista.onResume() }

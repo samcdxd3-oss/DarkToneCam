@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Firma fija: sin esto, cada compilacion de GitHub genera una clave nueva
+// y Android rechaza la actualizacion por "conflicto con un paquete".
+val claveFija = file("darktone.keystore")
+
 android {
     namespace = "com.darktone.cam"
     compileSdk = 35
@@ -11,12 +15,29 @@ android {
         applicationId = "com.darktone.cam"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 4
+        versionName = "0.4"
+    }
+
+    signingConfigs {
+        create("fija") {
+            if (claveFija.exists()) {
+                storeFile = claveFija
+                storePassword = "darktone"
+                keyAlias = "darktone"
+                keyPassword = "darktone"
+            }
+        }
     }
 
     buildTypes {
-        release { isMinifyEnabled = false }
+        debug {
+            if (claveFija.exists()) signingConfig = signingConfigs.getByName("fija")
+        }
+        release {
+            isMinifyEnabled = false
+            if (claveFija.exists()) signingConfig = signingConfigs.getByName("fija")
+        }
     }
 
     compileOptions {
