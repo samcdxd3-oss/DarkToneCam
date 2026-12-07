@@ -111,21 +111,28 @@ void main(){
   }
 
   vec2 t = u_texel;
-  vec3 b1 = (texture2D(u_tex, uv+vec2(t.x,0.0)).rgb + texture2D(u_tex, uv-vec2(t.x,0.0)).rgb +
-             texture2D(u_tex, uv+vec2(0.0,t.y)).rgb + texture2D(u_tex, uv-vec2(0.0,t.y)).rgb) * 0.25;
-  vec2 q = t * 2.5;
-  vec3 b2 = (texture2D(u_tex, uv+q).rgb + texture2D(u_tex, uv-q).rgb +
-             texture2D(u_tex, uv+vec2(q.x,-q.y)).rgb + texture2D(u_tex, uv-vec2(q.x,-q.y)).rgb) * 0.25;
+  /* Gaussiano 3x3 completo: pesa las ocho direcciones, no solo la cruz.
+     Con solo cuatro vecinos en cruz los bordes inclinados salen escalonados. */
+  vec3 sN  = texture2D(u_tex, uv + vec2(0.0,  t.y)).rgb;
+  vec3 sS  = texture2D(u_tex, uv + vec2(0.0, -t.y)).rgb;
+  vec3 sE  = texture2D(u_tex, uv + vec2( t.x, 0.0)).rgb;
+  vec3 sW  = texture2D(u_tex, uv + vec2(-t.x, 0.0)).rgb;
+  vec3 sNE = texture2D(u_tex, uv + vec2( t.x,  t.y)).rgb;
+  vec3 sNW = texture2D(u_tex, uv + vec2(-t.x,  t.y)).rgb;
+  vec3 sSE = texture2D(u_tex, uv + vec2( t.x, -t.y)).rgb;
+  vec3 sSW = texture2D(u_tex, uv + vec2(-t.x, -t.y)).rgb;
+  vec3 b1 = (base*4.0 + (sN+sS+sE+sW)*2.0 + (sNE+sNW+sSE+sSW)) * 0.0625;
 
   vec3 wide = texture2D(u_blur, uv).rgb;
 
   float lb = luma(base);
   float d1 = lb - luma(b1);
-  float d2 = lb - luma(b2);
-  float edge = smoothstep(0.004, 0.045, abs(d1)) * 0.65 + smoothstep(0.006, 0.070, abs(d2)) * 0.35;
+  /* puerta de ruido algo mas alta: a resolucion completa el detalle de un pixel
+     es casi todo ruido del sensor, y amplificarlo es lo que marca las esquinas */
+  float edge = smoothstep(0.006, 0.055, abs(d1));
 
   vec3 c = mix(mix(b1, base, 0.30), base, clamp(max(edge, 1.0 - u_denoise), 0.0, 1.0));
-  c += vec3((d1*1.55 + d2*0.80) * u_sharp * edge);
+  c += vec3(d1 * u_sharp * 0.85 * edge);
   c = clamp(c, 0.0, 1.0);
 
   if(u_dof > 0.003){
