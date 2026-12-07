@@ -29,6 +29,8 @@ class Renderer(
     @Volatile private var giroSensor = 90
     @Volatile var giroExtra = 0
     @Volatile var espejo = false
+    @Volatile var frontal = false   // la camara de delante se muestra en espejo, como un espejo real
+    fun estado() = "Giro ${giroTotal()}°" + if (espejo) " · espejo" else ""
 
     private var progOes = 0; private var progBlur = 0
     private var progMain = 0; private var progCopy = 0; private var progBlit = 0
@@ -53,7 +55,8 @@ class Renderer(
 
     fun tamanoCamara(w: Int, h: Int) { anchoCam = w; altoCam = h }
     fun giroSensor(grados: Int) { giroSensor = ((grados % 360) + 360) % 360 }
-    private fun giroTotal() = ((giroSensor + giroExtra) % 360 + 360) % 360
+    /* La matriz de la SurfaceTexture ya gira la imagen: aqui solo va el ajuste del usuario. */
+    private fun giroTotal() = ((giroExtra % 360) + 360) % 360
 
     fun mostrarFoto(vistaPrevia: Bitmap, completa: Bitmap) {
         fotoVista?.recycle()
@@ -123,7 +126,7 @@ class Renderer(
         val g = giroTotal()
         val rad = Math.toRadians(g.toDouble())
         var co = Math.cos(rad).toFloat(); val si = Math.sin(rad).toFloat()
-        val mx = if (espejo) -1f else 1f
+        val mx = if (espejo != frontal) -1f else 1f
         GLES20.glUniformMatrix2fv(GLES20.glGetUniformLocation(progOes, "u_rot"), 1, false,
             floatArrayOf(co * mx, si * mx, -si, co), 0)
 
@@ -140,13 +143,28 @@ class Renderer(
         aplicaFiltro(fuente.tex, anchoVista, altoVista)
     }
 
+    /**
+     * El recorte para llenar la pantalla sin deformar.
+     * La matriz de la camara puede intercambiar los ejes por su cuenta, asi que en vez
+     * de suponerlo se lee de la propia matriz: si el termino cruzado pesa mas que el
+     * directo, esa matriz esta girando 90 grados.
+     */
     private fun calculaRecorte(g: Int): FloatArray {
-        val tumbado = g == 90 || g == 270
+        val stCruza = Math.abs(matriz[0]) < Math.abs(matriz[1])
+        val yoCruzo = (g == 90 || g == 270)
+        val cruzado = stCruza != yoCruzo          // o exclusivo
+
         val arVista = anchoVista.toFloat() / altoVista
-        val arCam = if (tumbado) altoCam.toFloat() / anchoCam else anchoCam.toFloat() / altoCam
-        val fx: Float; val fy: Float
-        if (arCam > arVista) { fx = arVista / arCam; fy = 1f } else { fx = 1f; fy = arCam / arVista }
-        return if (tumbado) floatArrayOf(fy, fx) else floatArrayOf(fx, fy)
+        val arBuffer = anchoCam.toFloat() / altoCam
+        // que proporcion necesita la pantalla, expresada en los ejes del sensor
+        val arNecesaria = if (cruzado) 1f / arVista else arVista
+
+        val fu: Float; val fv: Float
+        if (arBuffer > arNecesaria) { fu = arNecesaria / arBuffer; fv = 1f }
+        else { fu = 1f; fv = arBuffer / arNecesaria }
+
+        // el recorte se aplica antes de la matriz: si ella cruza, hay que darselo al reves
+        return if (stCruza) floatArrayOf(fv, fu) else floatArrayOf(fu, fv)
     }
 
     // ---------------- foto en revision ----------------

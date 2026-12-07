@@ -16,8 +16,11 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.OrientationEventListener
 import android.view.Surface
 import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -36,9 +39,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var barraFoto: View
 
     private var captura: ImageCapture? = null
+    private var camara: Camera? = null
+    private var lenteFrontal = false
+    private var linterna = false
+    private var rotacionFoto = Surface.ROTATION_0
+    private var btnLinterna: TextView? = null
+    private val girables = ArrayList<View>()
     private var superficie: SurfaceTexture? = null
     private val ejecutor = Executors.newSingleThreadExecutor()
     private val ACC = Color.parseColor("#D9CDB8")
+    private val ajustes by lazy { getSharedPreferences("darktone", MODE_PRIVATE) }
 
     private val pedirPermiso = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -52,6 +62,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         render = Renderer { st -> runOnUiThread { superficie = st; arrancaCamara() } }
+        render.giroExtra = ajustes.getInt("giro", 0)
+        render.espejo = ajustes.getBoolean("espejo", false)
         vista = GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
             setRenderer(render)
@@ -61,6 +73,10 @@ class MainActivity : AppCompatActivity() {
         val raiz = FrameLayout(this)
         raiz.setBackgroundColor(Color.BLACK)
         raiz.addView(vista, FrameLayout.LayoutParams(-1, -1))
+        vista.setOnTouchListener { _, ev ->
+            if (ev.action == MotionEvent.ACTION_UP) enfocaEn(ev.x, ev.y)
+            true
+        }
         raiz.addView(barraSuperior())
         raiz.addView(zonaInferior())
         setContentView(raiz)
@@ -68,6 +84,40 @@ class MainActivity : AppCompatActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
             == PackageManager.PERMISSION_GRANTED) arrancaCamara()
         else pedirPermiso.launch(Manifest.permission.CAMERA)
+    }
+
+    /**
+     * El acelerometro no dice como esta guardada la imagen, pero si como sostienes
+     * el movil. Sirve para etiquetar la foto cuando disparas en horizontal.
+     */
+    private val detectorGiro by lazy {
+        object : OrientationEventListener(this) {
+            override fun onOrientationChanged(grados: Int) {
+                if (grados == ORIENTATION_UNKNOWN) return
+                val r = when (grados) {
+                    in 45..134 -> Surface.ROTATION_270
+                    in 135..224 -> Surface.ROTATION_180
+                    in 225..314 -> Surface.ROTATION_90
+                    else -> Surface.ROTATION_0
+                }
+                if (r != rotacionFoto) {
+                    rotacionFoto = r
+                    captura?.targetRotation = r
+                    giraIconos(r)
+                }
+            }
+        }
+    }
+
+    /** Los botones no se mueven de sitio, solo giran, como en cualquier camara. */
+    private fun giraIconos(r: Int) {
+        val a = when (r) {
+            Surface.ROTATION_90 -> -90f
+            Surface.ROTATION_180 -> 180f
+            Surface.ROTATION_270 -> 90f
+            else -> 0f
+        }
+        girables.forEach { it.animate().rotation(a).setDuration(220).start() }
     }
 
     // ---------------- interfaz ----------------
@@ -78,13 +128,28 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.END
             setPadding(dp(12), dp(40), dp(12), 0)
         }
+        fila.addView(redondo("⇄") {
+            lenteFrontal = !lenteFrontal
+            linterna = false
+            arrancaCamara()
+            aviso(if (lenteFrontal) "Cámara frontal" else "Cámara trasera")
+        })
+        val flash = redondo("⚡") {
+            linterna = !linterna
+            try { camara?.cameraControl?.enableTorch(linterna) } catch (e: Exception) {}
+            btnLinterna?.setTextColor(if (linterna) ACC else Color.WHITE)
+        }
+        btnLinterna = flash
+        fila.addView(flash)
         fila.addView(redondo("⟳") {
             render.giroExtra = (render.giroExtra + 90) % 360
-            aviso("Giro ${(render.giroExtra)}°")
+            ajustes.edit().putInt("giro", render.giroExtra).apply()
+            aviso(render.estado())
         })
         fila.addView(redondo("⇋") {
             render.espejo = !render.espejo
-            aviso(if (render.espejo) "Espejo activado" else "Espejo quitado")
+            ajustes.edit().putBoolean("espejo", render.espejo).apply()
+            aviso(render.estado())
         })
         return FrameLayout(this).apply {
             addView(fila, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
@@ -142,7 +207,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun redondo(texto: String, alPulsar: () -> Unit) = TextView(this).apply {
+    private fun redondo(texto: String, alPulsar: () -> Unit): TextView = TextView(this).apply {
+        girables.add(this)
         text = texto
         textSize = 16f
         setTextColor(Color.WHITE)
@@ -240,17 +306,59 @@ class MainActivity : AppCompatActivity() {
                 peticion.provideSurface(Surface(st), ejecutor) { }
             }
             captura = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setTargetRotation(rotacionFoto)
+                .build()
+            val lente = if (lenteFrontal) CameraSelector.DEFAULT_FRONT_CAMERA
+                        else CameraSelector.DEFAULT_BACK_CAMERA
             try {
                 proveedor.unbindAll()
-                val camara = proveedor.bindToLifecycle(
-                    this, CameraSelector.DEFAULT_BACK_CAMERA, preview, captura)
-                render.giroSensor(camara.cameraInfo.sensorRotationDegrees)
+                val c = proveedor.bindToLifecycle(this, lente, preview, captura)
+                camara = c
+                render.giroSensor(c.cameraInfo.sensorRotationDegrees)
+                btnLinterna?.visibility = if (c.cameraInfo.hasFlashUnit()) View.VISIBLE else View.GONE
             } catch (e: Exception) {
                 Log.e("DarkTone", "no pude abrir la camara", e)
                 aviso("No pude abrir la cámara.")
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    /**
+     * Tocar la vista previa para enfocar ahi. El sensor esta montado girado 90 grados,
+     * asi que el punto de la pantalla hay que pasarlo a sus ejes antes de enviarlo.
+     */
+    private fun enfocaEn(x: Float, y: Float) {
+        val c = camara ?: return
+        if (render.modo != Renderer.MODO_VIVO) return
+        val fabrica = SurfaceOrientedMeteringPointFactory(1f, 1f)
+        val nx = (y / vista.height).coerceIn(0f, 1f)
+        val ny = (1f - x / vista.width).coerceIn(0f, 1f)
+        try {
+            c.cameraControl.startFocusAndMetering(
+                FocusMeteringAction.Builder(fabrica.createPoint(nx, ny)).build())
+            marcaEnfoque(x, y)
+        } catch (e: Exception) { }
+    }
+
+    private fun marcaEnfoque(x: Float, y: Float) {
+        val raiz = (findViewById<View>(android.R.id.content) as ViewGroup).getChildAt(0) as FrameLayout
+        val anillo = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(2), ACC)
+            }
+        }
+        val lado = dp(66)
+        val lp = FrameLayout.LayoutParams(lado, lado)
+        lp.leftMargin = (x - lado / 2).toInt()
+        lp.topMargin = (y - lado / 2).toInt()
+        raiz.addView(anillo, lp)
+        anillo.alpha = 0f
+        anillo.animate().alpha(1f).setDuration(120).withEndAction {
+            anillo.animate().alpha(0f).setStartDelay(500).setDuration(300)
+                .withEndAction { raiz.removeView(anillo) }.start()
+        }.start()
     }
 
     // ---------------- disparo y revision ----------------
@@ -340,6 +448,15 @@ class MainActivity : AppCompatActivity() {
         vuelveAVivo()
     }
 
-    override fun onResume() { super.onResume(); vista.onResume() }
-    override fun onPause() { vista.onPause(); super.onPause() }
+    override fun onResume() {
+        super.onResume(); vista.onResume()
+        if (detectorGiro.canDetectOrientation()) detectorGiro.enable()
+    }
+
+    override fun onPause() {
+        detectorGiro.disable()
+        try { camara?.cameraControl?.enableTorch(false) } catch (e: Exception) {}
+        linterna = false
+        vista.onPause(); super.onPause()
+    }
 }
