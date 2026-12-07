@@ -23,6 +23,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import androidx.appcompat.widget.PopupMenu
+import androidx.activity.OnBackPressedCallback
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.*
@@ -46,6 +49,9 @@ class MainActivity : AppCompatActivity() {
     private var camara: Camera? = null
     private var lenteFrontal = false
     private var desdeGaleria = false
+    private lateinit var vistaGaleria: View
+    private lateinit var listaGaleria: RecyclerView
+    private lateinit var galeria: Galeria
     private var btnDescartar: TextView? = null
     private var btnGuardar: TextView? = null
     private var linterna = false
@@ -64,6 +70,17 @@ class MainActivity : AppCompatActivity() {
     private val abrirGaleria = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri -> uri?.let { cargaDeGaleria(it) } }
+
+    private val permisoFotos = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { ok ->
+        if (ok) muestraGaleria()
+        else abrirGaleria.launch("image/*")   // sin permiso, al selector del sistema
+    }
+
+    private fun permisoLectura() =
+        if (Build.VERSION.SDK_INT >= 33) "android.permission.READ_MEDIA_IMAGES"
+        else Manifest.permission.READ_EXTERNAL_STORAGE
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,11 +107,27 @@ class MainActivity : AppCompatActivity() {
         }
         raiz.addView(barraSuperior())
         raiz.addView(zonaInferior())
+        raiz.addView(construyeGaleria(), FrameLayout.LayoutParams(-1, -1))
         setContentView(raiz)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
             == PackageManager.PERMISSION_GRANTED) arrancaCamara()
         else pedirPermiso.launch(Manifest.permission.CAMERA)
+
+        /* Atras: de la foto se vuelve a la galeria, no a la camara. */
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    galeriaVisible() -> ocultaGaleria()
+                    render.modo != Renderer.MODO_VIVO -> {
+                        val volvia = desdeGaleria
+                        vuelveAVivo()
+                        if (volvia) muestraGaleria()
+                    }
+                    else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                }
+            }
+        })
     }
 
     /**
@@ -184,12 +217,12 @@ class MainActivity : AppCompatActivity() {
 
         barraVivo = FrameLayout(this).apply {
             addView(obturador, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
-            addView(etiquetaBoton("Galería") { abrirGaleria.launch("image/*") },
+            addView(etiquetaBoton("Galería") { pideGaleria() },
                 FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.START)
                     .also { it.marginStart = dp(18) })
         }
 
-        btnDescartar = etiquetaBoton("Descartar") { vuelveAVivo() }
+        btnDescartar = etiquetaBoton("Descartar") { val v = desdeGaleria; vuelveAVivo(); if (v) muestraGaleria() }
         btnGuardar = botonPrincipal("Guardar") { guardaFoto() }
         barraFoto = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -208,19 +241,87 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------------- galeria propia ----------------
+
+    private fun construyeGaleria(): View {
+        galeria = Galeria(this) { uri -> ocultaGaleria(); cargaDeGaleria(uri) }
+        listaGaleria = RecyclerView(this).apply {
+            layoutManager = GridLayoutManager(this@MainActivity, 3)
+            adapter = galeria
+            setHasFixedSize(true)
+        }
+
+        val cabecera = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(40), dp(10), dp(10))
+            setBackgroundColor(Color.parseColor("#0C0C0C"))
+            addView(TextView(this@MainActivity).apply {
+                text = "Galería"
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "✕"
+                textSize = 17f
+                setTextColor(Color.parseColor("#999999"))
+                setPadding(dp(14), dp(6), dp(10), dp(6))
+                setOnClickListener { ocultaGaleria() }
+            })
+        }
+
+        val caja = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#070707"))
+            visibility = View.GONE
+            addView(cabecera, LinearLayout.LayoutParams(-1, -2))
+            addView(listaGaleria, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        vistaGaleria = caja
+        return caja
+    }
+
+    private fun pideGaleria() {
+        if (ContextCompat.checkSelfPermission(this, permisoLectura())
+            == PackageManager.PERMISSION_GRANTED) muestraGaleria()
+        else permisoFotos.launch(permisoLectura())
+    }
+
+    /** Al volver, la rejilla sigue donde estaba: nunca se destruye, solo se oculta. */
+    private fun muestraGaleria() {
+        if (galeria.vacia()) galeria.carga()
+        vistaGaleria.visibility = View.VISIBLE
+    }
+
+    private fun ocultaGaleria() { vistaGaleria.visibility = View.GONE }
+    private fun galeriaVisible() = vistaGaleria.visibility == View.VISIBLE
+
     // ---------------- fila de filtros ----------------
 
     /** Categoria fija a la izquierda, sus presets desplazandose a la derecha. */
     private fun filaFiltros(): View {
         btnCategoria = TextView(this).apply {
-            textSize = 10.5f
-            setTextColor(Color.parseColor("#111111"))
+            textSize = 10f
+            letterSpacing = 0.08f
+            setTextColor(ACC)
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setPadding(dp(12), dp(9), dp(11), dp(9))
+            // contorno en vez de relleno: asi no se confunde con el filtro activo
             background = GradientDrawable().apply {
-                cornerRadius = dp(30).toFloat(); setColor(ACC)
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#1C1C1C"))
+                setStroke(dp(1), Color.parseColor("#6ED9CDB8"))
             }
             setOnClickListener { menuCategorias(this) }
+        }
+
+        // una linea fina deja claro donde acaba el selector y empiezan los filtros
+        val divisor = View(this).apply {
+            setBackgroundColor(Color.parseColor("#3A3A3A"))
+            layoutParams = LinearLayout.LayoutParams(dp(1), dp(22)).also {
+                it.marginStart = dp(10); it.marginEnd = dp(2)
+            }
         }
 
         tiraPresets = LinearLayout(this).apply {
@@ -237,6 +338,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, 0, dp(12))
             addView(btnCategoria)
+            addView(divisor)
             addView(scroll, LinearLayout.LayoutParams(0, -2, 1f))
         }
 
@@ -248,7 +350,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun menuCategorias(ancla: View) {
         val menu = PopupMenu(this, ancla)
-        Presets.categorias.forEachIndexed { i, c -> menu.menu.add(0, i, i, c.nombre) }
+        Presets.categorias.forEachIndexed { i, c ->
+            val n = c.presets.size
+            menu.menu.add(0, i, i, "${c.nombre}   ($n)")
+        }
+        // marca la categoria en la que estas, para no perderte en el menu
+        menu.menu.setGroupCheckable(0, true, true)
+        menu.menu.findItem(catActual)?.isChecked = true
         menu.setOnMenuItemClickListener { item ->
             catActual = item.itemId
             llenaTira()
@@ -259,7 +367,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun llenaTira() {
         val cat = Presets.categorias[catActual]
-        btnCategoria.text = cat.nombre
+        btnCategoria.text = cat.nombre.uppercase() + "  ▾"
         tiraPresets.removeAllViews()
         chipsPreset.clear()
         cat.presets.forEach { preset ->
@@ -286,6 +394,7 @@ class MainActivity : AppCompatActivity() {
                 cornerRadius = dp(30).toFloat()
                 setColor(if (on) ACC else Color.parseColor("#22FFFFFF"))
             }
+            v.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         }
     }
 
@@ -501,7 +610,9 @@ class MainActivity : AppCompatActivity() {
         }
         bmp.recycle()
         aviso("Guardada en Pictures/DarkTone")
+        val v = desdeGaleria
         vuelveAVivo()
+        if (v) muestraGaleria()
     }
 
     override fun onResume() {
