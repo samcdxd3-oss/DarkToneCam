@@ -22,9 +22,23 @@ jobs:
 
       - name: Plataforma de Android
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_HOME=${ANDROID_HOME:-<vacio>}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<vacio>}"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKM=""
+          for p in "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+                   "$SDK/cmdline-tools/bin/sdkmanager" \
+                   "$SDK/tools/bin/sdkmanager"; do
+            if [ -x "$p" ]; then SDKM="$p"; break; fi
+          done
+          [ -z "$SDKM" ] && SDKM="$(command -v sdkmanager || true)"
+          echo "sdkmanager encontrado en: ${SDKM:-<ninguno>}"
+          if [ -n "$SDKM" ]; then
+            yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+            "$SDKM" "platform-tools" "platforms;android-35" "build-tools;35.0.0" || true
+          fi
+          echo "--- plataformas disponibles ---"
+          ls "$SDK/platforms" 2>/dev/null || echo "(ninguna)"
 
       - name: Gradle
         uses: gradle/actions/setup-gradle@v4
